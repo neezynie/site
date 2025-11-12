@@ -1,0 +1,64 @@
+name: Deploy site on release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare publish dir
+        run: |
+          # Получаем имя версии из тега (например v1.0.0)
+          if [ -n "${{ github.event.release.tag_name }}" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+          else
+            VERSION="${{ github.event.release.name }}"
+          fi
+
+          echo "VERSION=$VERSION" > version.env
+          mkdir -p out
+          rsync -av --delete site/ out/
+
+      - name: Deploy to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          source version.env
+          echo "Publishing version: $VERSION"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin gh-pages:gh-pages || true
+
+          if git show-ref --verify --quiet refs/heads/gh-pages; then
+            git checkout gh-pages
+          else
+            git checkout --orphan gh-pages
+            git rm -rf .
+            touch .nojekyll
+            git add .nojekyll
+            git commit -m "Init gh-pages"
+          fi
+
+          mkdir -p "v$VERSION"
+          rm -rf "v$VERSION/*" || true
+          rsync -av --delete out/ "v$VERSION/"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "Publish version v$VERSION"
+            git push origin gh-pages
+          fi
